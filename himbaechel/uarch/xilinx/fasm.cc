@@ -2808,7 +2808,7 @@ struct FasmBackend
         }
     }
 
-    void write_bram_width(CellInfo *ci, const std::string &name, bool is_36, bool is_y1)
+    void write_bram_width(CellInfo *ci, const std::string &name, bool is_36)
     {
         // SDP mode spans both data sides of the memory, so the
         // "opposite-side" width markers must also be configured wide,
@@ -2871,22 +2871,14 @@ struct FasmBackend
             else
                 actual_width = width / 2;
         }
-        if (((is_36 && width == 72) || (is_y1 && actual_width == 36)) && name == "READ_WIDTH_A") {
-            write_bit(name + "_18");
-        }
         if (actual_width == 36) {
             write_bit("SDP_" + name.substr(0, name.length() - 2) + "_36");
-            // The 36-wide mode lives in the SDP bit plus the marker of the
-            // WIDE side only.  Writing the other side's 18 marker collides
-            // with that side's own width field (e.g. a RAMB18E1 with
-            // READ_WIDTH_A=36 and an unused B port: READ_WIDTH_B_18 and the
-            // B-side default READ_WIDTH_B_1 encode the SAME prjxray bit).
-            // (Port of nextpnr-xilinx 1b7d51b9.)
-            bool is_write_width = name == "WRITE_WIDTH_A" || name == "WRITE_WIDTH_B";
-            if (is_write_width)
-                write_bit(name.substr(0, name.size() - 1) + ((name == "WRITE_WIDTH_B") ? "B_18" : "A_18"));
-            else if (name == "READ_WIDTH_B")
-                write_bit(name.substr(0, name.size() - 1) + "B_18");
+            // The 36-wide mode lives in the SDP bit plus the _18 marker of the
+            // wide side only (for both RAMB18_Y0 and RAMB18_Y1, and both halves
+            // of RAMB36E1 72-bit SDP).  Writing the opposite side's _18 marker
+            // here collides with that side's own width field; when unset (0),
+            // widen_unset_read_width_b / widen_unset_write_width_a emits it above.
+            write_bit(name + "_18");
         } else {
             // A 36-bit (SDP) port already emits the _18 bits for BOTH the A
             // and B halves of its direction; the paired port of the same
@@ -3017,10 +3009,10 @@ struct FasmBackend
         if (ci != nullptr) {
             bool is_36 = ci->type == id_RAMB36E1_RAMB36E1;
             write_bit("IN_USE");
-            write_bram_width(ci, "READ_WIDTH_A", is_36, half == 1);
-            write_bram_width(ci, "READ_WIDTH_B", is_36, half == 1);
-            write_bram_width(ci, "WRITE_WIDTH_A", is_36, half == 1);
-            write_bram_width(ci, "WRITE_WIDTH_B", is_36, half == 1);
+            write_bram_width(ci, "READ_WIDTH_A", is_36);
+            write_bram_width(ci, "READ_WIDTH_B", is_36);
+            write_bram_width(ci, "WRITE_WIDTH_A", is_36);
+            write_bram_width(ci, "WRITE_WIDTH_B", is_36);
             write_bit("DOA_REG", bool_or_default(ci->params, id_DOA_REG, false));
             write_bit("DOB_REG", bool_or_default(ci->params, id_DOB_REG, false));
             for (auto &invpin : invertible_pins[ctx->id(ci->attrs[id_X_ORIG_TYPE].as_string())])

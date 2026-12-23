@@ -1091,3 +1091,72 @@ TEST_F(XilinxFasmStepdownTest, every_pad_of_a_low_voltage_bank_is_stepped_down)
     EXPECT_NE(fasm.find(b13), std::string::npos) << fasm;
     EXPECT_NE(fasm.find(a11), std::string::npos) << fasm;
 }
+
+// Standalone RAMB18E1 in 36-bit SDP mode must emit READ_WIDTH_A_18 on RAMB18_Y0
+// as well as RAMB18_Y1 (without READ_WIDTH_A_18, the lower half keeps port A at
+// width 1 on silicon).
+TEST_F(XilinxFasmTest, ramb18_sdp_read_width_a_18_on_both_halves)
+{
+    const int tile = find_tile("BRAM_L");
+    ASSERT_GE(tile, 0);
+    const int x = tile % ctx->chip_info->width, y = tile / ctx->chip_info->width;
+
+    auto add_ramb18_sdp = [&](const char *name, int z) {
+        BelId bel = ctx->getBelByLocation(Loc(x, y, z));
+        ASSERT_NE(bel, BelId()) << name;
+        CellInfo *ci = ctx->createCell(ctx->id(name), id_RAMB18E1_RAMB18E1);
+        ci->attrs[id_X_ORIG_TYPE] = Property("RAMB18E1");
+        ci->params[ctx->id("RAM_MODE")] = Property("SDP");
+        ci->params[ctx->id("READ_WIDTH_A")] = Property(36, 32);
+        ci->params[ctx->id("READ_WIDTH_B")] = Property(0, 32);
+        ci->params[ctx->id("WRITE_WIDTH_A")] = Property(0, 32);
+        ci->params[ctx->id("WRITE_WIDTH_B")] = Property(36, 32);
+        ctx->bindBel(bel, ci, STRENGTH_LOCKED);
+        xil->update_bram_bel(bel, ci);
+    };
+    add_ramb18_sdp("bram18_y0", BEL_RAM18_L);
+    add_ramb18_sdp("bram18_y1", BEL_RAM18_U);
+
+    const std::string fasm = write_fasm();
+    const std::string tile_name = xil->tile_name(tile);
+    for (const char *half : {"RAMB18_Y0", "RAMB18_Y1"}) {
+        const std::string prefix = tile_name + "." + half + ".";
+        for (const char *feat : {"SDP_READ_WIDTH_36", "READ_WIDTH_A_18", "READ_WIDTH_B_18", "SDP_WRITE_WIDTH_36",
+                                 "WRITE_WIDTH_A_18", "WRITE_WIDTH_B_18"})
+            EXPECT_NE(fasm.find(prefix + feat + "\n"), std::string::npos) << prefix << feat << "\n" << fasm;
+        for (const char *bad : {"READ_WIDTH_A_1\n", "READ_WIDTH_B_1\n", "WRITE_WIDTH_A_1\n", "WRITE_WIDTH_B_1\n"})
+            EXPECT_EQ(fasm.find(prefix + bad), std::string::npos) << prefix << bad << "\n" << fasm;
+    }
+}
+
+// RAMB36E1 in 72-bit SDP mode must keep emitting all six width markers on both
+// RAMB18 halves with no width-1 collisions.
+TEST_F(XilinxFasmTest, ramb36_sdp_width_markers_on_both_halves)
+{
+    const int tile = find_tile("BRAM_L");
+    ASSERT_GE(tile, 0);
+    const int x = tile % ctx->chip_info->width, y = tile / ctx->chip_info->width;
+
+    BelId bel = ctx->getBelByLocation(Loc(x, y, BEL_RAM36));
+    ASSERT_NE(bel, BelId());
+    CellInfo *ci = ctx->createCell(ctx->id("bram36_sdp"), id_RAMB36E1_RAMB36E1);
+    ci->attrs[id_X_ORIG_TYPE] = Property("RAMB36E1");
+    ci->params[ctx->id("RAM_MODE")] = Property("SDP");
+    ci->params[ctx->id("READ_WIDTH_A")] = Property(72, 32);
+    ci->params[ctx->id("READ_WIDTH_B")] = Property(0, 32);
+    ci->params[ctx->id("WRITE_WIDTH_A")] = Property(0, 32);
+    ci->params[ctx->id("WRITE_WIDTH_B")] = Property(72, 32);
+    ctx->bindBel(bel, ci, STRENGTH_LOCKED);
+    xil->update_bram_bel(bel, ci);
+
+    const std::string fasm = write_fasm();
+    const std::string tile_name = xil->tile_name(tile);
+    for (const char *half : {"RAMB18_Y0", "RAMB18_Y1"}) {
+        const std::string prefix = tile_name + "." + half + ".";
+        for (const char *feat : {"SDP_READ_WIDTH_36", "READ_WIDTH_A_18", "READ_WIDTH_B_18", "SDP_WRITE_WIDTH_36",
+                                 "WRITE_WIDTH_A_18", "WRITE_WIDTH_B_18"})
+            EXPECT_NE(fasm.find(prefix + feat + "\n"), std::string::npos) << prefix << feat << "\n" << fasm;
+        for (const char *bad : {"READ_WIDTH_A_1\n", "READ_WIDTH_B_1\n", "WRITE_WIDTH_A_1\n", "WRITE_WIDTH_B_1\n"})
+            EXPECT_EQ(fasm.find(prefix + bad), std::string::npos) << prefix << bad << "\n" << fasm;
+    }
+}
