@@ -212,7 +212,7 @@ struct ThreadState : DetailPlacerThreadState
         FastBels::FastBelsData *bel_data;
         auto type_cnt = g.bels.getBelsForCellType(targetType, &bel_data);
 
-        while (true) {
+        for (int attempt = 0; attempt < 1000; attempt++) {
             int nx = rng.rng(2 * dx + 1) + std::max(curr_loc.x - dx, 0);
             int ny = rng.rng(2 * dy + 1) + std::max(curr_loc.y - dy, 0);
             if (type_cnt < 64)
@@ -236,6 +236,7 @@ struct ThreadState : DetailPlacerThreadState
                 continue;
             return bel;
         }
+        return BelId();
     }
 
     bool cluster_inside_tile(ClusterId cluster, int x, int y)
@@ -477,7 +478,7 @@ struct ParallelRefine
                     n_accept += t_data.n_accept;
                     n_move += t_data.n_move;
                 }
-                double r_accept = n_accept / double(n_move);
+                double r_accept = (n_move > 0) ? (n_accept / double(n_move)) : 0.0;
                 if (g.total_wirelen < (0.95 * avg_wirelen) && g.total_wirelen > 0) {
                     avg_wirelen = 0.8 * avg_wirelen + 0.2 * g.total_wirelen;
                 } else {
