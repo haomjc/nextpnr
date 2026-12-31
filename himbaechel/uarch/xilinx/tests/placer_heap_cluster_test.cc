@@ -148,12 +148,14 @@ TEST_F(XilinxPlacerHeapClusterTest, constrained_clusters_stay_bound_valid_and_st
 
     // Fill the remaining 7 subslices of T0 first: 3 clk_b (half-slice 0) + 4 clk_a (half-slice 1).
     std::vector<std::pair<CellInfo *, CellInfo *>> all_clusters;
+    std::vector<std::pair<CellInfo *, CellInfo *>> clk_b_clusters;
     std::vector<std::pair<CellInfo *, CellInfo *>> clk_a_clusters;
     for (int i = 0; i < 3; i++) {
         auto pair = make_lut_ff_cluster("cb" + std::to_string(i), clk_b, anchor_q);
         ctx->constrainCellToRegion(pair.first->name, reg_t0_t1);
         ctx->constrainCellToRegion(pair.second->name, reg_t0_t1);
         all_clusters.push_back(pair);
+        clk_b_clusters.push_back(pair);
     }
     for (int i = 0; i < 4; i++) {
         auto pair = make_lut_ff_cluster("ca" + std::to_string(i), clk_a, anchor_q);
@@ -180,7 +182,8 @@ TEST_F(XilinxPlacerHeapClusterTest, constrained_clusters_stay_bound_valid_and_st
     PlacerHeapCfg cfg(ctx);
     cfg.chainRipup = true;
     cfg.timing_driven = false;
-    cfg.disableCtrlSet = true;
+    // Keep control-set checks enabled (xc7_logic_tile_valid() enforces FF clock sharing
+    // unconditionally in halfs[0] regardless of HeAP's control-set placement hint).
     // chain_ripup_radius is max(max_x, max_y); allow radius to grow past the 10k-attempt small-design default.
     cfg.cell_placement_timeout = 0;
     cfg.get_cell_legalisation_weight = [&](Context *, CellInfo *ci) { return ci == target_a.first ? 0.5f : 10.0f; };
@@ -216,6 +219,17 @@ TEST_F(XilinxPlacerHeapClusterTest, constrained_clusters_stay_bound_valid_and_st
         if (l.x == t1.first && l.y == t1.second)
             relocated_to_t1++;
     }
+    // All 3 clk_b clusters remain bound and STRENGTH_STRONG in T0 half-slice 0 (rolled back
+    // cleanly if target_a tried placing in half-slice 0 against locked lock_b_ff).
+    for (const auto &pair : clk_b_clusters) {
+        Loc lb = ctx->getBelLocation(pair.first->bel);
+        EXPECT_EQ(lb.x, t0.first);
+        EXPECT_EQ(lb.y, t0.second);
+        EXPECT_LT(lb.z >> 4, 4);
+        EXPECT_EQ(pair.first->belStrength, STRENGTH_STRONG);
+        EXPECT_EQ(pair.second->belStrength, STRENGTH_STRONG);
+    }
+
     EXPECT_GE(relocated_to_t1, 1) << "T0=(" << t0.first << "," << t0.second << ") T1=(" << t1.first << ","
                                   << t1.second << ") target_a=(" << tl.x << "," << tl.y << "," << tl.z
                                   << ") lock_b=(" << ctx->getBelLocation(lock_b_ff->bel).x << ","
