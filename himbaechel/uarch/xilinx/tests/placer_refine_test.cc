@@ -17,6 +17,7 @@
  *
  */
 
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -210,6 +211,15 @@ TEST_F(XilinxPlacerRefineTest, placer1_refine_preserves_constr_bels_region)
     EXPECT_EQ(dst_constrained->bel, bel_a);
 }
 
+TEST_F(XilinxPlacerRefineTest, parallel_refine_accept_rate_guards_zero_moves)
+{
+    double zero_rate = parallel_refine_accept_rate(0, 0);
+    EXPECT_TRUE(std::isfinite(zero_rate));
+    EXPECT_DOUBLE_EQ(zero_rate, 0.0);
+    EXPECT_DOUBLE_EQ(parallel_refine_accept_rate(3, 10), 0.3);
+}
+
+#if !defined(NPNR_DISABLE_THREADS)
 TEST_F(XilinxPlacerRefineTest, parallel_refine_preserves_constr_bels_region_and_handles_all_locked)
 {
     std::vector<BelId> ffs;
@@ -285,6 +295,7 @@ TEST_F(XilinxPlacerRefineTest, parallel_refine_preserves_constr_bels_region_and_
     EXPECT_EQ(ff->bel, bel_0);
     EXPECT_EQ(free_ff->bel, bel_1);
 }
+#endif
 
 TEST_F(XilinxPlacerRefineTest, place_partition_split_is_strictly_disjoint_on_degenerate_axis)
 {

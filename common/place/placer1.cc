@@ -497,7 +497,7 @@ class SAPlacer
         if (other_cell != nullptr && !ctx->isValidBelForCellType(other_cell->type, oldBel)) {
             return false;
         }
-        if (!require_legal && (!cell->testRegion(newBel) || (other_cell != nullptr && !other_cell->testRegion(oldBel)))) {
+        if (!cell->testRegion(newBel) || (other_cell != nullptr && !other_cell->testRegion(oldBel))) {
             return false;
         }
 
