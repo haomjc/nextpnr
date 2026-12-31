@@ -30,6 +30,7 @@
 #include "nextpnr.h"
 
 #include <functional>
+#include <vector>
 
 NEXTPNR_NAMESPACE_BEGIN
 
@@ -104,6 +105,18 @@ struct PlacerHeapCfg
     };
 };
 
+struct RegionOverlap
+{
+    IdString region_a;
+    IdString region_b;
+    int shared_bels = 0;
+    int total_bels_a = 0;
+    int total_bels_b = 0;
+    int cells_a = 0;
+    int cells_b = 0;
+};
+
+extern std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx);
 extern bool placer_heap(Context *ctx, PlacerHeapCfg cfg);
 NEXTPNR_NAMESPACE_END
 #endif

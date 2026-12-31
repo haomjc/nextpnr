@@ -708,6 +708,14 @@ class HeAPPlacer
             }
             constraint_region_bounds[r->name] = bb;
         }
+
+        for (const auto &ov : find_overlapping_regions(ctx)) {
+            log_warning("Overlapping placement regions '%s' (%d cells, %d BELs) and '%s' (%d cells, %d BELs) "
+                        "share %d BEL(s); HeAP spreading does not model inter-region BEL contention and "
+                        "strict legalisation may stall.\n",
+                        ov.region_a.c_str(ctx), ov.cells_a, ov.total_bels_a, ov.region_b.c_str(ctx), ov.cells_b,
+                        ov.total_bels_b, ov.shared_bels);
+        }
     }
 
     void alloc_control_sets()
@@ -2469,6 +2477,86 @@ class HeAPPlacer
     unsigned dont_solve = std::numeric_limits<unsigned>::max();
 };
 int HeAPPlacer::CutSpreader::seq = 0;
+
+std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx)
+{
+    dict<IdString, int> region_cells;
+    for (const auto &cell : ctx->cells) {
+        const CellInfo *ci = cell.second.get();
+        if (ci->region != nullptr)
+            region_cells[ci->region->name] += 1;
+    }
+
+    struct ActiveRegion
+    {
+        const Region *region;
+        int cells;
+    };
+    std::vector<ActiveRegion> active;
+    for (const auto &entry : ctx->region) {
+        const Region *r = entry.second.get();
+        if (!r->constr_bels || r->bels.empty())
+            continue;
+        auto it = region_cells.find(r->name);
+        if (it == region_cells.end() || it->second <= 0)
+            continue;
+        active.push_back(ActiveRegion{r, it->second});
+    }
+    if (active.size() < 2)
+        return {};
+
+    std::sort(active.begin(), active.end(),
+              [ctx](const ActiveRegion &a, const ActiveRegion &b) { return a.region->name.str(ctx) < b.region->name.str(ctx); });
+
+    // O(total constrained BELs + pairwise collisions)
+    dict<BelId, int> first_owner;
+    dict<BelId, std::vector<int>> extra_owners;
+    dict<uint64_t, int> pair_shared;
+
+    for (int idx = 0; idx < int(active.size()); ++idx) {
+        for (BelId bel : active[idx].region->bels) {
+            auto it = first_owner.find(bel);
+            if (it == first_owner.end()) {
+                first_owner[bel] = idx;
+                continue;
+            }
+            const int prev = it->second;
+            pair_shared[(uint64_t(uint32_t(prev)) << 32) | uint32_t(idx)] += 1;
+            auto eit = extra_owners.find(bel);
+            if (eit != extra_owners.end()) {
+                for (int other : eit->second)
+                    pair_shared[(uint64_t(uint32_t(other)) << 32) | uint32_t(idx)] += 1;
+                eit->second.push_back(idx);
+            } else {
+                extra_owners[bel] = {idx};
+            }
+        }
+    }
+
+    std::vector<RegionOverlap> overlaps;
+    overlaps.reserve(pair_shared.size());
+    for (const auto &kv : pair_shared) {
+        const int a = int(kv.first >> 32);
+        const int b = int(kv.first & 0xFFFFFFFFULL);
+        overlaps.push_back(RegionOverlap{
+                active[a].region->name,
+                active[b].region->name,
+                kv.second,
+                int(active[a].region->bels.size()),
+                int(active[b].region->bels.size()),
+                active[a].cells,
+                active[b].cells,
+        });
+    }
+    std::sort(overlaps.begin(), overlaps.end(), [ctx](const RegionOverlap &a, const RegionOverlap &b) {
+        const std::string sa = a.region_a.str(ctx);
+        const std::string sb = b.region_a.str(ctx);
+        if (sa != sb)
+            return sa < sb;
+        return a.region_b.str(ctx) < b.region_b.str(ctx);
+    });
+    return overlaps;
+}
 
 bool placer_heap(Context *ctx, PlacerHeapCfg cfg) { return HeAPPlacer(ctx, cfg).place(); }
 
