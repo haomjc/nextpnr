@@ -520,6 +520,8 @@ class HeAPPlacer
     TimingAnalyser tmg;
 
     dict<IdString, BoundingBox> constraint_region_bounds;
+    // Sorted unique (x, y) tiles containing at least one valid BEL for (region, cell_type).
+    dict<std::pair<IdString, IdString>, std::vector<std::pair<int, int>>> region_bel_tiles;
 
     dict<IdString, float> time_per_cell_type;
 
@@ -707,6 +709,22 @@ class HeAPPlacer
                 bb.y1 = max_y;
             }
             constraint_region_bounds[r->name] = bb;
+            if (r->constr_bels) {
+                for (IdString cell_type : cell_types_in_use) {
+                    std::vector<std::pair<int, int>> tiles;
+                    for (auto bel : r->bels) {
+                        if (!ctx->isValidBelForCellType(cell_type, bel))
+                            continue;
+                        Loc loc = ctx->getBelLocation(bel);
+                        tiles.emplace_back(loc.x, loc.y);
+                    }
+                    if (!tiles.empty()) {
+                        std::sort(tiles.begin(), tiles.end());
+                        tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+                        region_bel_tiles[{r->name, cell_type}] = std::move(tiles);
+                    }
+                }
+            }
         }
     }
 
@@ -805,7 +823,8 @@ class HeAPPlacer
         return ctrl_set;
     }
 
-    std::vector<Loc> find_control_set_candidates(int cx, int cy, int32_t ctrl_set, int max_radius, int &nonempty)
+    std::vector<Loc> find_control_set_candidates(int cx, int cy, int32_t ctrl_set, int max_radius, int &nonempty,
+                                                 const BoundingBox *region_bb = nullptr)
     {
         std::vector<Loc> result;
 
@@ -815,6 +834,8 @@ class HeAPPlacer
             if (y < 0 || y > max_y)
                 return;
             if (x < 0 || x > max_x)
+                return;
+            if (region_bb != nullptr && !region_bb->contains(x, y))
                 return;
             const auto &tile = control_sets.at(x, y);
             if (tile.empty())
@@ -828,6 +849,9 @@ class HeAPPlacer
         };
         process_location(cx, cy);
         while (radius < max_radius && int(result.size()) < 10) {
+            if (region_bb != nullptr && (cx - radius) < region_bb->x0 && (cx + radius) > region_bb->x1 &&
+                (cy - radius) < region_bb->y0 && (cy + radius) > region_bb->y1)
+                break;
             for (int y = cy - radius; y <= cy + radius; y++) {
                 process_location(cx - radius, y);
                 process_location(cx + radius, y);
@@ -1363,9 +1387,13 @@ class HeAPPlacer
                     int nonempty = 0;
                     int ctrl_set_radius = p->cfg.ctrl_set_max_radius.at(
                             std::min(p->iter, int(p->cfg.ctrl_set_max_radius.size()) - 1));
+                    const BoundingBox *region_bb =
+                            (ci->region != nullptr && ci->region->constr_bels)
+                                    ? &p->constraint_region_bounds.at(ci->region->name)
+                                    : nullptr;
                     auto candidates =
                             p->find_control_set_candidates(p->cell_locs.at(ci->udata).x, p->cell_locs.at(ci->udata).y,
-                                                           ctrl_set, ctrl_set_radius, nonempty);
+                                                           ctrl_set, ctrl_set_radius, nonempty, region_bb);
                     // log_info("%s %d/%d %d (%d, %d)\n", ci->name.c_str(ctx), int(candidates.size()), nonempty,
                     // ctrl_set,
                     //    int(p->cell_locs.at(ci->name).x), int(p->cell_locs.at(ci->name).y));
@@ -1402,12 +1430,21 @@ class HeAPPlacer
                     while (radius < std::max(p->max_x, p->max_y)) {
                         // Keep increasing the radius until it will actually increase the number of cells we are
                         // checking (e.g. BRAM and DSP will not be in all cols/rows), so we don't waste effort
-                        for (int x = std::max(0, p->cell_locs.at(ci->udata).x - radius);
-                             x <= std::min(p->max_x, p->cell_locs.at(ci->udata).x + radius); x++) {
+                        int px0 = std::max(0, p->cell_locs.at(ci->udata).x - radius);
+                        int px1 = std::min(p->max_x, p->cell_locs.at(ci->udata).x + radius);
+                        int py0 = std::max(0, p->cell_locs.at(ci->udata).y - radius);
+                        int py1 = std::min(p->max_y, p->cell_locs.at(ci->udata).y + radius);
+                        if (ci->region != nullptr && ci->region->constr_bels) {
+                            const auto &rb = p->constraint_region_bounds.at(ci->region->name);
+                            px0 = std::max(px0, rb.x0);
+                            px1 = std::min(px1, rb.x1);
+                            py0 = std::max(py0, rb.y0);
+                            py1 = std::min(py1, rb.y1);
+                        }
+                        for (int x = px0; x <= px1; x++) {
                             if (x >= int(fb->size()))
                                 break;
-                            for (int y = std::max(0, p->cell_locs.at(ci->udata).y - radius);
-                                 y <= std::min(p->max_y, p->cell_locs.at(ci->udata).y + radius); y++) {
+                            for (int y = py0; y <= py1; y++) {
                                 if (y >= int(fb->at(x).size()))
                                     break;
                                 if (fb->at(x).at(y).size() > 0)
@@ -1503,6 +1540,24 @@ class HeAPPlacer
                     std::swap(x0, x1);
                 if (y0 > y1)
                     std::swap(y0, y1);
+            }
+
+            // For sparse constr_bels regions (<50% box density), sample directly from valid region tiles.
+            if (ci->region != nullptr && ci->region->constr_bels) {
+                auto it = p->region_bel_tiles.find({ci->region->name, ci->type});
+                if (it != p->region_bel_tiles.end() && !it->second.empty()) {
+                    const int64_t area = int64_t(x1 - x0 + 1) * int64_t(y1 - y0 + 1);
+                    if (int64_t(it->second.size()) * 2 < area) {
+                        std::vector<std::pair<int, int>> in_win;
+                        for (const auto &xy : it->second) {
+                            if (xy.first >= x0 && xy.first <= x1 && xy.second >= y0 && xy.second <= y1)
+                                in_win.push_back(xy);
+                        }
+                        if (!in_win.empty())
+                            return in_win.at(ctx->rng(int(in_win.size())));
+                        return it->second.at(ctx->rng(int(it->second.size())));
+                    }
+                }
             }
 
             // Pick a random X and Y location within our search radius / search box
