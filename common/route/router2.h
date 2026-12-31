@@ -18,6 +18,7 @@
  */
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include "nextpnr.h"
@@ -155,8 +156,9 @@ struct Router2CongestionSchedule
                 curr_weight += step;
             return GROW;
         }
-        const int eff_stall = (overuse <= 16) ? (2 * max_stalled_iters) : max_stalled_iters;
-        if (stalled_iters >= eff_stall) {
+        const int64_t eff_stall =
+                (overuse <= 16) ? (int64_t(max_stalled_iters) * 2) : int64_t(max_stalled_iters);
+        if (int64_t(stalled_iters) >= eff_stall) {
             if (soft_restarts_without_global_improvement < 2) {
                 curr_weight = std::max(init_weight, curr_weight * 0.25f);
                 lowest_overuse = std::numeric_limits<int>::max();

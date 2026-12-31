@@ -17,6 +17,7 @@
  *
  */
 
+#include <limits>
 #include "gtest/gtest.h"
 #include "router2.h"
 
@@ -81,5 +82,14 @@ TEST(Router2CongestionTest, soft_restart_doubles_patience_for_low_overuse_and_re
     s.reset_hard();
     EXPECT_FLOAT_EQ(s.curr_weight, 0.5f);
     EXPECT_EQ(s.stalled_iters, 0);
+    EXPECT_EQ(s.soft_restarts_without_global_improvement, 0);
+}
+
+TEST(Router2CongestionTest, soft_restart_large_stall_iters_does_not_overflow)
+{
+    Router2CongestionSchedule s(0.5f, 2.0f, std::numeric_limits<int>::max(), true);
+    for (int i = 0; i < 8; i++) {
+        EXPECT_EQ(s.update(4), Router2CongestionSchedule::GROW);
+    }
     EXPECT_EQ(s.soft_restarts_without_global_improvement, 0);
 }
