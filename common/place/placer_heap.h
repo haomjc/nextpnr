@@ -116,7 +116,8 @@ struct RegionOverlap
     int cells_b = 0;
 };
 
-extern std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx);
+extern std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx, size_t max_pairs = 0,
+                                                           bool *truncated = nullptr);
 extern bool placer_heap(Context *ctx, PlacerHeapCfg cfg);
 NEXTPNR_NAMESPACE_END
 #endif

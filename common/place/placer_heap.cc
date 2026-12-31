@@ -709,12 +709,19 @@ class HeAPPlacer
             constraint_region_bounds[r->name] = bb;
         }
 
-        for (const auto &ov : find_overlapping_regions(ctx)) {
+        constexpr size_t kMaxReportedOverlaps = 64;
+        bool overlaps_truncated = false;
+        const auto overlaps = find_overlapping_regions(ctx, kMaxReportedOverlaps, &overlaps_truncated);
+        for (const auto &ov : overlaps) {
             log_warning("Overlapping placement regions '%s' (%d cells, %d BELs) and '%s' (%d cells, %d BELs) "
                         "share %d BEL(s); HeAP spreading does not model inter-region BEL contention and "
                         "strict legalisation may stall.\n",
                         ov.region_a.c_str(ctx), ov.cells_a, ov.total_bels_a, ov.region_b.c_str(ctx), ov.cells_b,
                         ov.total_bels_b, ov.shared_bels);
+        }
+        if (overlaps_truncated) {
+            log_warning("Additional overlapping placement region pairs were omitted (showing first %zu).\n",
+                        overlaps.size());
         }
     }
 
@@ -2478,11 +2485,16 @@ class HeAPPlacer
 };
 int HeAPPlacer::CutSpreader::seq = 0;
 
-std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx)
+std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx, size_t max_pairs, bool *truncated)
 {
+    if (truncated != nullptr)
+        *truncated = false;
+
     dict<IdString, int> region_cells;
     for (const auto &cell : ctx->cells) {
         const CellInfo *ci = cell.second.get();
+        if (ci->isPseudo())
+            continue;
         if (ci->region != nullptr)
             region_cells[ci->region->name] += 1;
     }
@@ -2508,10 +2520,26 @@ std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx)
     std::sort(active.begin(), active.end(),
               [ctx](const ActiveRegion &a, const ActiveRegion &b) { return a.region->name.str(ctx) < b.region->name.str(ctx); });
 
-    // O(total constrained BELs + pairwise collisions)
+    // O(total constrained BELs + tracked pairwise collisions)
     dict<BelId, int> first_owner;
     dict<BelId, std::vector<int>> extra_owners;
     dict<uint64_t, int> pair_shared;
+
+    auto record_pair = [&](int a, int b) {
+        const uint64_t key = (uint64_t(uint32_t(a)) << 32) | uint32_t(b);
+        auto pit = pair_shared.find(key);
+        if (pit != pair_shared.end()) {
+            pit->second += 1;
+            return true;
+        }
+        if (max_pairs > 0 && pair_shared.size() >= max_pairs) {
+            if (truncated != nullptr)
+                *truncated = true;
+            return false;
+        }
+        pair_shared[key] = 1;
+        return true;
+    };
 
     for (int idx = 0; idx < int(active.size()); ++idx) {
         for (BelId bel : active[idx].region->bels) {
@@ -2521,14 +2549,19 @@ std::vector<RegionOverlap> find_overlapping_regions(const Context *ctx)
                 continue;
             }
             const int prev = it->second;
-            pair_shared[(uint64_t(uint32_t(prev)) << 32) | uint32_t(idx)] += 1;
+            record_pair(prev, idx);
             auto eit = extra_owners.find(bel);
             if (eit != extra_owners.end()) {
                 for (int other : eit->second)
-                    pair_shared[(uint64_t(uint32_t(other)) << 32) | uint32_t(idx)] += 1;
-                eit->second.push_back(idx);
-            } else {
+                    record_pair(other, idx);
+                if (max_pairs == 0 || pair_shared.size() < max_pairs)
+                    eit->second.push_back(idx);
+                else if (truncated != nullptr)
+                    *truncated = true;
+            } else if (max_pairs == 0 || pair_shared.size() < max_pairs) {
                 extra_owners[bel] = {idx};
+            } else if (truncated != nullptr) {
+                *truncated = true;
             }
         }
     }

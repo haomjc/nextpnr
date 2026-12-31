@@ -17,6 +17,7 @@
  *
  */
 
+#include <memory>
 #include <vector>
 #include "command.h"
 #include "gtest/gtest.h"
@@ -132,4 +133,40 @@ TEST_F(XilinxPlacerHeapRegionTest, three_mutually_overlapping_regions_report_all
     EXPECT_EQ(overlaps[2].region_a, rb);
     EXPECT_EQ(overlaps[2].region_b, rc);
     EXPECT_EQ(overlaps[2].shared_bels, 2);
+}
+
+TEST_F(XilinxPlacerHeapRegionTest, pseudo_cells_only_region_is_ignored)
+{
+    IdString ra = make_region("reg_a", {sample_bels[0], sample_bels[1]});
+    IdString rp = make_region("reg_pseudo", {sample_bels[0], sample_bels[1]});
+    add_cell("cell_a", ra);
+    add_cell("cell_pseudo", rp);
+    ctx->cells.at(ctx->id("cell_pseudo"))->pseudo_cell = std::make_unique<RegionPlug>(Loc(0, 0, 0));
+
+    EXPECT_TRUE(find_overlapping_regions(ctx).empty());
+}
+
+TEST_F(XilinxPlacerHeapRegionTest, max_pairs_caps_reported_overlaps_and_sets_truncated)
+{
+    IdString ra = make_region("reg_a", {sample_bels[0], sample_bels[1], sample_bels[2]});
+    IdString rb = make_region("reg_b", {sample_bels[1], sample_bels[2], sample_bels[3]});
+    IdString rc = make_region("reg_c", {sample_bels[2], sample_bels[3], sample_bels[4]});
+    add_cell("cell_a", ra);
+    add_cell("cell_b", rb);
+    add_cell("cell_c", rc);
+
+    bool truncated = false;
+    auto overlaps = find_overlapping_regions(ctx, 2, &truncated);
+    ASSERT_EQ(overlaps.size(), 2U);
+    EXPECT_TRUE(truncated);
+    for (const auto &ov : overlaps) {
+        if (ov.region_a == ra && ov.region_b == rb)
+            EXPECT_EQ(ov.shared_bels, 2);
+        else if (ov.region_a == ra && ov.region_b == rc)
+            EXPECT_EQ(ov.shared_bels, 1);
+        else if (ov.region_a == rb && ov.region_b == rc)
+            EXPECT_EQ(ov.shared_bels, 2);
+        else
+            ADD_FAILURE() << "Unexpected overlap pair: " << ov.region_a.str(ctx) << ", " << ov.region_b.str(ctx);
+    }
 }
