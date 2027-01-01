@@ -179,6 +179,16 @@ Port in commit-sized units, each with a bitstream-hash check:
    does); verified post-route fmax report appears.
 6. Keep `fixupPlacement` as belt-and-braces only if WP1 proves insufficient;
    port the STRENGTH_USER-vs-STRONG skip distinction (doc 03 §6 risk 6).
+7. 🔄 **Dense designs (the 4-lane kHeavyHash miner, 109k cells, 256 DSPs)**.
+   Done: the HeAP 64-bit timeout, legalise effort and seed mode (doc 03 §1.1);
+   `sparse_refine.cc`, `replicate.cc` and `-o macro-region` (doc 01 §2). The
+   demos gate's manual `vc707-heavyhash4` entry carries the placer flags of
+   the bitstream that mined with every nonce verified. It turns none of those
+   three on, so the gate does not exercise them; that bitstream was built
+   with #252, where `sparse_refine.cc` and `replicate.cc` ran by default.
+   To come, each with its own pull request: router2 partitions and progress
+   lines (#260), carry DI on the bypass pin and flip-flop route-through (#263,
+   #264), imported placements (#265).
 
 ### WP5 — XDC parser improvements (small, user-visible) — 🔄 code done, build pending
 From coordinator note `drafts/00c`:
