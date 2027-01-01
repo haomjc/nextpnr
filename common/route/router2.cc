@@ -29,9 +29,6 @@
 #include "router2.h"
 
 #include <algorithm>
-#include <cstdlib>
-#include <cerrno>
-#include <cctype>
 #include <boost/container/flat_map.hpp>
 #include <chrono>
 #include <deque>
@@ -2624,51 +2621,10 @@ void router2(Context *ctx, const Router2Cfg &cfg)
     rt();
 }
 
-namespace {
-bool r2_setting_bool(const Context *ctx, const char *name, bool default_value)
-{
-    for (auto &s : ctx->settings) {
-        if (s.first.str(ctx) == name) {
-            if (!s.second.is_string)
-                return s.second.as_int64() != 0;
-            const std::string &v = s.second.as_string();
-            return v == "1" || v == "true" || v == "on" || v == "yes";
-        }
-    }
-    return default_value;
-}
-int r2_setting_int(const Context *ctx, const char *name, int default_value)
-{
-    for (auto &s : ctx->settings) {
-        if (s.first.str(ctx) == name) {
-            if (!s.second.is_string) {
-                int64_t val = s.second.as_int64();
-                if (val < std::numeric_limits<int>::min() || val > std::numeric_limits<int>::max())
-                    log_error("invalid integer setting '%s' = %lld (out of int range)\n", name, (long long)val);
-                return int(val);
-            }
-            const std::string &v = s.second.as_string();
-            const char *begin = v.c_str();
-            char *end = nullptr;
-            errno = 0;
-            long long val = std::strtoll(begin, &end, 10);
-            if (end == begin || errno != 0)
-                log_error("invalid integer setting '%s' = '%s'\n", name, v.c_str());
-            while (*end != '\0' && std::isspace(static_cast<unsigned char>(*end)))
-                ++end;
-            if (*end != '\0' || val < std::numeric_limits<int>::min() || val > std::numeric_limits<int>::max())
-                log_error("invalid integer setting '%s' = '%s'\n", name, v.c_str());
-            return int(val);
-        }
-    }
-    return default_value;
-}
-} // namespace
-
 Router2Cfg::Router2Cfg(Context *ctx)
 {
-    soft_restart = r2_setting_bool(ctx, "router2/softRestart", false);
-    int stall = r2_setting_int(ctx, "router2/stallIters", 10);
+    soft_restart = ctx->setting<bool>("router2/softRestart", false);
+    int stall = ctx->setting<int>("router2/stallIters", 10);
     if (stall < 1)
         log_error("setting 'router2/stallIters' must be >= 1 (got %d)\n", stall);
     max_stalled_iters = stall;

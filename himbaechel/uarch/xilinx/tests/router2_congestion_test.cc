@@ -18,7 +18,11 @@
  */
 
 #include <limits>
+#include <memory>
+#include <boost/lexical_cast.hpp>
+#include "command.h"
 #include "gtest/gtest.h"
+#include "log.h"
 #include "router2.h"
 
 USING_NEXTPNR_NAMESPACE
@@ -92,4 +96,50 @@ TEST(Router2CongestionTest, soft_restart_large_stall_iters_does_not_overflow)
         EXPECT_EQ(s.update(4), Router2CongestionSchedule::GROW);
     }
     EXPECT_EQ(s.soft_restarts_without_global_improvement, 0);
+}
+
+TEST(Router2CongestionTest, router2_cfg_registers_and_validates_settings)
+{
+    auto saved_streams = log_streams;
+    bool saved_nonfatal = had_nonfatal_error;
+    had_nonfatal_error = false;
+    init_share_dirname();
+    ArchArgs args;
+    args.device = "xc7a50tcsg324-1";
+    std::unique_ptr<Context> ctx(new Context(args));
+
+    // Router2Cfg must leave both keys in ctx->settings with defaults for --router2-set.
+    Router2Cfg defaults(ctx.get());
+    EXPECT_FALSE(defaults.soft_restart);
+    EXPECT_EQ(defaults.max_stalled_iters, 10);
+    ASSERT_NE(ctx->settings.find(ctx->id("router2/softRestart")), ctx->settings.end());
+    ASSERT_NE(ctx->settings.find(ctx->id("router2/stallIters")), ctx->settings.end());
+    EXPECT_EQ(ctx->settings.at(ctx->id("router2/softRestart")).as_string(), "0");
+    EXPECT_EQ(ctx->settings.at(ctx->id("router2/stallIters")).as_string(), "10");
+
+    // String "1"/"0", boolean Property(true), and valid integer values parse cleanly.
+    ctx->settings[ctx->id("router2/softRestart")] = std::string("1");
+    ctx->settings[ctx->id("router2/stallIters")] = std::string("15");
+    Router2Cfg custom(ctx.get());
+    EXPECT_TRUE(custom.soft_restart);
+    EXPECT_EQ(custom.max_stalled_iters, 15);
+
+    ctx->settings[ctx->id("router2/softRestart")] = Property(true);
+    EXPECT_TRUE(Router2Cfg(ctx.get()).soft_restart);
+    ctx->settings[ctx->id("router2/softRestart")] = std::string("0");
+    EXPECT_FALSE(Router2Cfg(ctx.get()).soft_restart);
+
+    // Invalid string values throw boost::bad_lexical_cast so --router2-set catches them.
+    ctx->settings[ctx->id("router2/softRestart")] = std::string("true");
+    EXPECT_THROW(Router2Cfg(ctx.get()), boost::bad_lexical_cast);
+    ctx->settings[ctx->id("router2/softRestart")] = std::string("0");
+    ctx->settings[ctx->id("router2/stallIters")] = std::string("abc");
+    EXPECT_THROW(Router2Cfg(ctx.get()), boost::bad_lexical_cast);
+
+    // Values below 1 are rejected via log_error().
+    ctx->settings[ctx->id("router2/stallIters")] = std::string("0");
+    EXPECT_THROW(Router2Cfg(ctx.get()), log_execution_error_exception);
+
+    log_streams = saved_streams;
+    had_nonfatal_error = saved_nonfatal;
 }
